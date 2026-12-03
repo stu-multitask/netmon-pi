@@ -9,7 +9,7 @@ It reads the CSV logs written by the `fritzdump` line monitor (`~/fritzdump`), a
 - **Events**: every drop, reconnect, rate change and data-path change
 - **Devices**: everything the FRITZ!Box knows about, with alerts for new devices and watched devices going offline
 - **Speed tests**: scheduled and on demand, charted against the sync rate
-- **Spectrum**: per-frequency snapshots (quiet line noise, SNR, bit loading, Hlog) using [go-dsl](https://github.com/janh/go-dsl), for comparing a daytime and an evening picture of the line
+- **Spectrum**: hourly per-frequency snapshots (quiet line noise, SNR, bit loading, Hlog) using [go-dsl](https://github.com/janh/go-dsl), plus one after each drop. Any two can be overlaid with the difference shown, and a chosen frequency band is tracked over time alongside the drops
 - **Alerts**: phone notifications through [ntfy](https://ntfy.sh) (and optionally e-mail) for drops, daily summaries, slow speed tests and device changes
 
 It uses only Python's standard library, so it runs comfortably on a Pi 3B+.

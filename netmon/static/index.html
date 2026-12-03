@@ -136,8 +136,19 @@ code { background: var(--chip); padding: 1px 5px; border-radius: 4px; }
     <div class="panel"><h2 id="specTA">A</h2><div id="specIA"></div><pre class="msg" id="specSA" style="white-space:pre-wrap;max-height:220px;overflow:auto"></pre></div>
     <div class="panel"><h2 id="specTB">B</h2><div id="specIB"></div><pre class="msg" id="specSB" style="white-space:pre-wrap;max-height:220px;overflow:auto"></pre></div>
   </div>
+  <div class="grid" style="margin-top:12px">
+    <div class="panel"><h2>A and B overlaid</h2>
+      <div class="bar" style="margin:0 0 6px"><select id="ovKind"><option value="snr">SNR per tone (dB)</option><option value="bits_down">Bits per tone (downstream)</option><option value="qln">Quiet line noise (dBm/Hz)</option></select></div>
+      <div class="chart"><canvas id="cOverlay"></canvas></div>
+      <div class="note">Shaded line = B minus A (right axis). The grey band is the watch band.</div></div>
+    <div class="panel"><h2 id="trendTitle">Watch band over time</h2><div class="chart"><canvas id="cTrend"></canvas></div>
+      <div class="note">Average SNR in the watch band at each snapshot (left) and attainable rate (right). Crosses mark drops.</div></div>
+  </div>
   <p class="msg" id="specNote"></p>
-  <div class="panel scroll" style="margin-top:12px"><h2>Snapshots</h2><table><thead><tr><th>Time</th><th>Trigger</th><th>Result</th><th class="n">Seconds</th></tr></thead><tbody id="specTable"></tbody></table></div>
+  <div class="panel scroll" style="margin-top:12px"><h2>Snapshots</h2><table><thead><tr><th>Time</th><th>Trigger</th><th>Result</th>
+    <th class="n">Up for</th><th class="n">Attainable</th><th class="n">Margin</th><th class="n">Bits/symbol</th><th class="n">Tones</th>
+    <th class="n">Band SNR</th><th class="n">Band bits</th><th class="n">CRC/h</th><th class="n">ES/h</th><th class="n">Retrans. corrected/h</th><th class="n">Uncorrected/h</th></tr></thead><tbody id="specTable"></tbody></table>
+    <div class="note">"Band" figures cover the watch band. Per-hour figures are the router's counters divided by the time since the line last trained.</div></div>
 </section>
 
 <section id="alerts">
@@ -281,7 +292,8 @@ async function loadSpectrum() {
   spec = d.snapshots;
   $("#specMsg").textContent = d.running ? "A snapshot is running…" : "";
   $("#specNote").innerHTML = `Snapshots read the FRITZ!Box's per-frequency data using <a href="https://github.com/janh/go-dsl" target="_blank" rel="noopener">go-dsl</a>.
-    ${d.enabled ? `Automatic snapshots at ${esc(d.times)}${d.after_drop ? ", and three minutes after the line reconnects from a drop (spaced at least ${esc(d.min_gap)} min apart)" : ""}.` : "Automatic snapshots are off."}
+    ${d.enabled ? `Automatic snapshots ${+d.every ? `every ${esc(d.every)} min (at :${String(d.offset).padStart(2, "0")})` : ""}${d.times ? ` at ${esc(d.times)}` : ""}${d.after_drop ? `, and three minutes after the line reconnects from a drop (spaced at least ${esc(d.min_gap)} min apart)` : ""}.` : "Automatic snapshots are off."}
+    Watch band: ${esc(d.band)} MHz.
     REIN usually shows as raised noise (QLN) or dips in SNR/bit loading in the evening snapshot that are not in the daytime one.`;
   const ok = spec.filter(s => s.ok);
   const opt = ok.map(s => `<option value="${s.id}">${fT(s.time)} · ${esc(s.trigger)}</option>`).join("");
@@ -291,8 +303,22 @@ async function loadSpectrum() {
   $("#specB").value = ok.some(s => s.id === keepB) ? keepB : (ok[0] ? ok[0].id : "");
   $("#specA").value = ok.some(s => s.id === keepA) ? keepA : (day && day.id !== $("#specB").value ? day.id : ok[1] ? ok[1].id : $("#specB").value);
   drawSpectrum();
-  $("#specTable").innerHTML = spec.map(s => `<tr><td>${fS(s.time)}</td><td>${esc(s.trigger)}</td>
-    <td>${s.ok ? '<span class="good">ok</span>' : `<span class="bad">${esc(s.error)}</span>`}</td><td class="n">${s.seconds ?? ""}</td></tr>`).join("");
+  specBand = d.band.split("-").map(Number);
+  const up = sec => sec == null ? "" : sec < 3600 ? `${Math.round(sec / 60)} min` : `${(sec / 3600).toFixed(1)} h`;
+  $("#specTable").innerHTML = spec.map(s => { const m = s.metrics || {}; return `<tr><td>${fS(s.time)}</td><td>${esc(s.trigger)}</td>
+    <td>${s.ok ? '<span class="good">ok</span>' : `<span class="bad">${esc(s.error)}</span>`}</td>
+    <td class="n">${up(m.uptime_s)}</td><td class="n">${fN(m.attainable)}</td><td class="n">${fN(m.margin, 1)}</td><td class="n">${fN(m.bits_total)}</td>
+    <td class="n">${fN(m.tones_loaded)}</td><td class="n">${fN(m.band_snr, 1)}</td><td class="n">${fN(m.band_bits)}</td><td class="n">${fN(m.crc_per_h, 1)}</td>
+    <td class="n">${fN(m.es_per_h, 1)}</td><td class="n">${fN(m.rtx_c_per_h, 1)}</td><td class="n">${fN(m.rtx_uc_per_h, 1)}</td></tr>`; }).join("");
+  const tr = ok.filter(s => s.metrics).slice().reverse();
+  $("#trendTitle").textContent = `Watch band (${d.band} MHz) over time`;
+  if (tr.length) chart("cTrend", {type: "line", data: {datasets: [
+      {label: "Band SNR (dB)", data: tr.map(s => ({x: s.time, y: s.metrics.band_snr})), borderColor: css("--s1"), backgroundColor: css("--s1"), pointRadius: 3, yAxisID: "y"},
+      {label: "Attainable (kbit/s)", data: tr.filter(s => s.metrics.attainable).map(s => ({x: s.time, y: s.metrics.attainable})), borderColor: css("--s3"), backgroundColor: css("--s3"), borderDash: [4, 3], pointRadius: 2, yAxisID: "y2"},
+      {label: "Drop", type: "scatter", data: d.drops.map(t => ({x: t, y: 0})), pointStyle: "crossRot", pointRadius: 6, borderColor: css("--bad"), backgroundColor: css("--bad"), yAxisID: "y"}]},
+    options: {scales: {x: timeAxis(Math.min(tr[0].time, ...d.drops) - 18e5, Date.now()), y: {beginAtZero: true, title: {display: true, text: "dB"}},
+      y2: {position: "right", grid: {drawOnChartArea: false}, title: {display: true, text: "kbit/s"}}}, plugins: {tooltip: timeTip}}});
+  drawOverlay();
 }
 function drawSpectrum() {
   const kind = $("#specKind").value + ($("#specScaled").checked ? "_scaled" : "");
@@ -305,7 +331,32 @@ function drawSpectrum() {
     if (s && s.files.includes(kind + ".svg")) $("#specI" + side).innerHTML += `<a class="msg" href="/spectrum/${s.id}/${kind}.svg" download="${s.id}_${kind}.svg">Save this graph</a>`;
   }
 }
-["#specKind", "#specScaled", "#specA", "#specB"].forEach(id => $(id).onchange = drawSpectrum);
+let specBand = [0, 0], serCache = {};
+const series = id => serCache[id] ? Promise.resolve(serCache[id]) : api(`/api/spectrum/series?id=${id}`).then(r => (serCache[id] = r));
+async function drawOverlay() {
+  const a = $("#specA").value, b = $("#specB").value, k = $("#ovKind").value;
+  if (!a || !b) return;
+  const [sa, sb] = await Promise.all([series(a), series(b)]);
+  const A = sa[k] || [], B = sb[k] || [];
+  const bm = new Map(B.map(p => [p[0].toFixed(3), p[1]]));
+  const diff = A.filter(p => bm.has(p[0].toFixed(3))).map(p => ({x: p[0], y: bm.get(p[0].toFixed(3)) - p[1]}));
+  const ta = spec.find(s => s.id === a), tb = spec.find(s => s.id === b);
+  const maxX = Math.max(4.5, ...A.map(p => p[0]), ...B.map(p => p[0]));
+  chart("cOverlay", {type: "line", data: {datasets: [
+      {label: `A ${ta ? fT(ta.time) : ""}`, data: A.map(p => ({x: p[0], y: p[1]})), borderColor: css("--s3"), borderWidth: 1.2, pointRadius: 0, stepped: k === "bits_down"},
+      {label: `B ${tb ? fT(tb.time) : ""}`, data: B.map(p => ({x: p[0], y: p[1]})), borderColor: css("--s1"), borderWidth: 1.2, pointRadius: 0, stepped: k === "bits_down"},
+      {label: "B − A", data: diff, borderColor: css("--s2"), backgroundColor: css("--s2") + "55", fill: "origin", borderWidth: 1, pointRadius: 0, yAxisID: "y2"},
+      {label: "Watch band", data: [{x: specBand[0], y: null}], borderColor: "transparent", backgroundColor: "#8884", pointRadius: 0}]},
+    options: {parsing: true, scales: {x: {type: "linear", min: 0, max: Math.ceil(maxX * 2) / 2, title: {display: true, text: "MHz"}},
+      y: {title: {display: true, text: k === "bits_down" ? "bits" : k === "snr" ? "dB" : "dBm/Hz"}},
+      y2: {position: "right", grid: {drawOnChartArea: false}, title: {display: true, text: "change"}}},
+      plugins: {tooltip: {callbacks: {title: it => it.length ? `${it[0].parsed.x.toFixed(3)} MHz` : ""}}}},
+    plugins: [{id: "band", beforeDatasetsDraw(c) { const x = c.scales.x, ar = c.chartArea, g = c.ctx;
+      g.save(); g.fillStyle = "rgba(128,128,128,0.15)"; g.fillRect(x.getPixelForValue(specBand[0]), ar.top, x.getPixelForValue(specBand[1]) - x.getPixelForValue(specBand[0]), ar.bottom - ar.top); g.restore(); }}]});
+}
+["#specKind", "#specScaled"].forEach(id => $(id).onchange = drawSpectrum);
+["#specA", "#specB"].forEach(id => $(id).onchange = () => { drawSpectrum(); drawOverlay(); });
+$("#ovKind").onchange = drawOverlay;
 $("#specDl").onclick = e => { e.preventDefault(); const ids = [...new Set([$("#specA").value, $("#specB").value].filter(Boolean))];
   if (ids.length) location.href = "/spectrum/download?" + ids.map(i => "id=" + i).join("&"); };
 $("#specBtn").onclick = () => post("/api/spectrum/run").then(r => { $("#specMsg").textContent = r.message; setTimeout(loadSpectrum, 90000); });

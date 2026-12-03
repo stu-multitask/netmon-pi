@@ -40,7 +40,13 @@ timeout = 150
 [spectrum]
 # Per-frequency snapshots with go-dsl (Spectrum tab)
 enabled = yes
-times = 01:00, 13:00, 18:30, 21:30
+# A snapshot every this many minutes, at this many minutes past (60 and 5 = hourly at :05). 0 = off.
+every_minutes = 60
+offset_minutes = 5
+# Extra fixed times as well, e.g. 18:30, 21:30 (optional)
+times =
+# Frequency band (MHz) to track on the Spectrum tab's trend chart and table
+watch_band_mhz = 0.9-1.4
 # Also take one 3 minutes after the line reconnects from a drop
 after_drop = yes
 # No more than one automatic snapshot this often (manual snapshots ignore it)

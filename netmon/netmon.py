@@ -28,7 +28,8 @@ cfg.read_dict({
     "devices": {"enabled": "yes", "scan_minutes": "5", "offline_alert_minutes": "10", "new_device_alerts": "yes"},
     "speedtest": {"enabled": "yes", "times": "03:30, 12:30, 20:30", "command": "speedtest-cli --json --secure",
                   "alert_below_pct": "50", "timeout": "150"},
-    "spectrum": {"enabled": "yes", "binary": os.path.join(HERE, "bin", "dsl"), "times": "01:00, 13:00, 18:30, 21:30",
+    "spectrum": {"enabled": "yes", "binary": os.path.join(HERE, "bin", "dsl"), "times": "", "every_minutes": "60",
+                 "offset_minutes": "5", "watch_band_mhz": "0.9-1.4",
                  "after_drop": "yes", "min_gap_minutes": "10", "keep_days": "60", "load_support_data": "1", "timeout": "240"},
     "alerts": {"ntfy_url": "", "ntfy_token": "", "email_to": "", "email_from": "", "smtp_host": "", "smtp_port": "587",
                "smtp_user": "", "smtp_password": "", "drop_alerts": "yes", "batch_minutes": "30",
@@ -453,6 +454,14 @@ def scheduler():
                         save_json("schedule_state.json", done)
                         run_speedtest("scheduled")
             if yes("spectrum", "enabled"):
+                every = int(cfg["spectrum"]["every_minutes"] or 0)
+                if every > 0:
+                    mins = now.hour * 60 + now.minute
+                    key = "spectrum every " + now.strftime("%F %H:%M")
+                    if mins % every == int(cfg["spectrum"]["offset_minutes"] or 0) % every and done.get("spectrum_every") != key:
+                        done["spectrum_every"] = key
+                        save_json("schedule_state.json", done)
+                        spectrum_start("scheduled " + hm)
                 for slot in [s.strip() for s in cfg["spectrum"]["times"].split(",") if s.strip()]:
                     key = "spectrum " + slot
                     if hm == slot and done.get(key) != today:
@@ -522,6 +531,10 @@ def run_spectrum(trigger):
         meta["ok"] = True
         with open(os.path.join(d, "summary.txt")) as f:
             meta["summary"] = f.read()[:6000]
+        try:
+            meta["metrics"] = spectrum_metrics(sid, meta["summary"])
+        except Exception as e:
+            log("spectrum metrics:", e)
     except subprocess.TimeoutExpired:
         meta["error"] = "timed out"
     except Exception as e:
@@ -549,16 +562,153 @@ def prune_spectrum():
             pass
 
 
+# --- reading the go-dsl graphs back into numbers (go-dsl's raw output is not kept)
+def _svg_series(fn, step=1):
+    """{fill colour: [(x, y), ...]} from a go-dsl SVG graph, in the graph's own axis units."""
+    with open(fn) as f:
+        s = f.read()
+    xt = [(float(x), float(v)) for x, v in re.findall(r'<text x="([\d.]+)" y="108\.5">(-?[\d.]+)</text>', s)]
+    yt = [(float(y) - 4, float(v)) for y, v in re.findall(r'<text x="23\.5" y="([\d.]+)">(-?[\d.]+)</text>', s)]
+    if len(xt) < 2 or len(yt) < 2:
+        return {}
+    xf = lambda px: xt[0][1] + (px - xt[0][0]) * (xt[-1][1] - xt[0][1]) / (xt[-1][0] - xt[0][0])
+    yf = lambda py: yt[0][1] + (py - yt[0][0]) * (yt[-1][1] - yt[0][1]) / (yt[-1][0] - yt[0][0])
+    found = []
+    tr = r'translate\(([-\d.]+) ([-\d.]+)\) scale\(([-\d.]+) ([-\d.]+)\)'
+    for m in re.finditer(r'<path transform="' + tr + r'"([^>]*?) d="([^"]*)"', s):
+        found.append((m.groups()[:4], m.group(5), m.group(6)))
+    for g in re.finditer(r'<g transform="' + tr + r'">(.*?)</g>', s, re.S):
+        for m in re.finditer(r'<path ([^>]*?)d="([^"]*)"', g.group(5)):
+            found.append((g.groups()[:4], m.group(1), m.group(2)))
+    out = {}
+    for (tx, ty, sx, sy), attrs, d in found:
+        fill = re.search(r'fill="(#[0-9a-fA-F]{6})"', attrs)
+        if not fill or not d:
+            continue
+        tx, ty, sx, sy = float(tx), float(ty), float(sx), float(sy)
+        vals = {}
+        for sub in d.split("z"):
+            toks = re.findall(r"[A-Za-z]|-?\d*\.?\d+", sub)
+            x = y = 0.0
+            i, cmd = 0, None
+            while i < len(toks):
+                t = toks[i]
+                if t.isalpha():
+                    cmd = t; i += 1; continue
+                px, py = x, y
+                if cmd in "ML":
+                    x, y = float(t), float(toks[i + 1]); i += 2
+                elif cmd == "l":
+                    x += float(t); y += float(toks[i + 1]); i += 2
+                elif cmd == "V":
+                    y = float(t); i += 1
+                elif cmd == "v":
+                    y += float(t); i += 1
+                elif cmd == "H":
+                    x = float(t); i += 1
+                elif cmd == "h":
+                    x += float(t); i += 1
+                else:
+                    i += 1; continue
+                if cmd == "M":
+                    cmd = "L"; continue
+                if x > px:
+                    u = int(px) if px == int(px) else int(px) + 1
+                    while u < x:
+                        yy = py + (y - py) * (u - px) / (x - px)
+                        if yy > 0 and u % step == 0:
+                            vals[u] = yy
+                        u += 1
+        out[fill.group(1).lower()] = sorted((xf(tx + u * sx), yf(ty + v * sy)) for u, v in vals.items())
+    return out
+
+
+def _band():
+    a, b = (float(v) for v in cfg["spectrum"]["watch_band_mhz"].split("-"))
+    return a, b
+
+
+def spectrum_series(sid):
+    """Per-snapshot numbers, cached in series.json: bits per tone, SNR and QLN against MHz."""
+    d = os.path.join(SPEC_DIR, sid)
+    cache = os.path.join(d, "series.json")
+    if os.path.exists(cache):
+        with open(cache) as f:
+            return json.load(f)
+    ser = {}
+    if os.path.exists(os.path.join(d, "bits.svg")):
+        b = _svg_series(os.path.join(d, "bits.svg"))
+        for col, key in (("#007fff", "bits_down"), ("#60c000", "bits_up")):
+            ser[key] = [[round(t * 0.0043125, 4), round(v)] for t, v in ((round(t), v) for t, v in b.get(col, []))]
+    for kind in ("snr", "qln"):
+        fp = os.path.join(d, kind + ".svg")
+        if os.path.exists(fp):
+            sr = _svg_series(fp, step=4)
+            pts = sr.get("#5f5f5f") or (list(sr.values())[0] if sr else [])
+            ser[kind] = [[round(f, 4), round(v, 1)] for f, v in pts]
+    with open(cache, "w") as f:
+        json.dump(ser, f)
+    return ser
+
+
+def _num_pair(summary, label):
+    m = re.search(r"^\s*" + re.escape(label) + r":\s+(\S+)(?:\s+\S*?/?\S*)?\s+(\S+)", summary, re.M)
+    if not m:
+        return None, None
+    return num(m.group(1)), num(m.group(2))
+
+
+def spectrum_metrics(sid, summary):
+    ser = spectrum_series(sid)
+    a, b = _band()
+    m = {}
+    up = re.search(r"Uptime:\s+(.+)", summary)
+    secs = 0
+    if up:
+        for n_, unit in re.findall(r"(\d+)\s*(day|hour|minute|second)", up.group(1)):
+            secs += int(n_) * {"day": 86400, "hour": 3600, "minute": 60, "second": 1}[unit]
+    m["uptime_s"] = secs or None
+    for label, key in (("Actual rate", "rate"), ("Attainable rate", "attainable"), ("SNR margin", "margin"),
+                       ("Attenuation", "atten"), ("FEC Count", "fec"), ("CRC Count", "crc"), ("ES Count", "es"),
+                       ("SES Count", "ses"), ("RTX C Count", "rtx_c"), ("RTX UC Count", "rtx_uc"), ("RTX TX Count", "rtx_tx")):
+        m[key] = _num_pair(summary, label)[0]
+    rt = re.search(r"Retransmission:\s+(\S+)", summary)
+    m["retransmission"] = rt.group(1) if rt else None
+    hrs = secs / 3600 if secs else None
+    for key in ("fec", "crc", "es", "ses", "rtx_c", "rtx_uc"):
+        m[key + "_per_h"] = round(m[key] / hrs, 1) if hrs and m.get(key) is not None else None
+    bits = ser.get("bits_down", [])
+    m["bits_total"] = sum(v for _, v in bits)
+    m["tones_loaded"] = sum(1 for _, v in bits if v > 0)
+    m["band_bits"] = sum(v for f, v in bits if a <= f <= b)
+    snr = [v for f, v in ser.get("snr", []) if a <= f <= b]
+    m["band_snr"] = round(sum(snr) / len(snr), 1) if snr else None
+    q = [v for f, v in ser.get("qln", []) if a <= f <= b]
+    m["band_qln"] = round(max(q), 1) if q else None
+    return m
+
+
 def api_spectrum():
     out = []
     for sid in sorted(os.listdir(SPEC_DIR), reverse=True) if os.path.isdir(SPEC_DIR) else []:
+        mp = os.path.join(SPEC_DIR, sid, "meta.json")
         m = load_json(os.path.join("spectrum", sid, "meta.json"), None)
         if m:
             m["files"] = [f for f in SPEC_FILES if f.endswith(".svg") and os.path.exists(os.path.join(SPEC_DIR, sid, f))]
+            if m.get("ok") and "metrics" not in m:
+                try:
+                    m["metrics"] = spectrum_metrics(sid, m.get("summary", ""))
+                    with open(mp, "w") as f:
+                        json.dump({k: v for k, v in m.items() if k != "files"}, f)
+                except Exception as e:
+                    log("spectrum metrics", sid, e)
             out.append(m)
+    t0 = min((m["time"] for m in out), default=time.time() * 1000) / 1000
+    drops = [d[0] * 1000 for d in drops_with_outage(LOGS.rows("events")) if d[0] >= t0]
     return {"snapshots": out, "running": SPEC_LOCK.locked(), "enabled": yes("spectrum", "enabled"),
-            "times": cfg["spectrum"]["times"], "after_drop": yes("spectrum", "after_drop"),
-            "min_gap": cfg["spectrum"]["min_gap_minutes"]}
+            "times": cfg["spectrum"]["times"], "every": cfg["spectrum"]["every_minutes"],
+            "offset": cfg["spectrum"]["offset_minutes"], "after_drop": yes("spectrum", "after_drop"),
+            "min_gap": cfg["spectrum"]["min_gap_minutes"], "band": cfg["spectrum"]["watch_band_mhz"], "drops": drops}
 
 
 # ----------------------------------------------------------------- speed tests
@@ -857,6 +1007,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(404, b"not found", "text/plain")
         if u.path == "/api/spectrum":
             return self._send(200, api_spectrum())
+        if u.path == "/api/spectrum/series":
+            sid = parse_qs(u.query).get("id", [""])[0]
+            if not re.match(r"^\d{8}_\d{6}$", sid) or not os.path.isdir(os.path.join(SPEC_DIR, sid)):
+                return self._send(404, {"error": "unknown snapshot"})
+            return self._send(200, spectrum_series(sid))
         if u.path == "/spectrum/download":
             import zipfile
             ids = [i for i in parse_qs(u.query).get("id", []) if re.match(r"^\d{8}_\d{6}$", i)][:10]
