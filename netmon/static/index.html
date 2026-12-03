@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Line Monitor</title>
+<style>
+:root {
+  --bg: #f4f5f7; --panel: #ffffff; --ink: #1c2126; --muted: #5f6b76; --line: #dde1e6;
+  --accent: #1f5f99; --good: #2e7d4f; --warn: #b26a00; --bad: #b3261e;
+  --s1: #1f5f99; --s2: #c2571a; --s3: #6b7785; --s4: #2e7d4f;
+  --chip: #eef1f4;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #14181c; --panel: #1c2227; --ink: #e6e9ec; --muted: #9aa5b0; --line: #2d353c;
+    --accent: #6aa8e0; --good: #5cbf85; --warn: #e0a040; --bad: #ef6b62;
+    --s1: #6aa8e0; --s2: #ee8a4f; --s3: #9aa5b0; --s4: #5cbf85; --chip: #252c32;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #14181c; --panel: #1c2227; --ink: #e6e9ec; --muted: #9aa5b0; --line: #2d353c;
+  --accent: #6aa8e0; --good: #5cbf85; --warn: #e0a040; --bad: #ef6b62;
+  --s1: #6aa8e0; --s2: #ee8a4f; --s3: #9aa5b0; --s4: #5cbf85; --chip: #252c32;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+header { display: flex; align-items: center; gap: 16px; padding: 12px 16px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+header h1 { font-size: 17px; margin: 0; font-weight: 650; }
+#state { font-size: 13px; color: var(--muted); }
+nav { display: flex; gap: 4px; flex-wrap: wrap; margin-left: auto; }
+nav button, .seg button, .btn { border: 1px solid var(--line); background: var(--panel); color: var(--ink); padding: 6px 12px; border-radius: 6px; cursor: pointer; font: inherit; }
+nav button.on, .seg button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn:hover, nav button:hover { border-color: var(--accent); }
+main { max-width: 1280px; margin: 0 auto; padding: 16px; }
+section { display: none; } section.on { display: block; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+.card .k { font-size: 12px; color: var(--muted); }
+.card .v { font-size: 22px; font-weight: 650; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.card .s { font-size: 12px; color: var(--muted); }
+.good { color: var(--good); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+.bar { display: flex; align-items: center; gap: 10px; margin: 6px 0 12px; flex-wrap: wrap; }
+.seg { display: inline-flex; gap: 4px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 560px), 1fr)); gap: 12px; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; min-width: 0; }
+.panel h2 { font-size: 14px; margin: 0 0 8px; font-weight: 600; }
+.panel .note { font-size: 12px; color: var(--muted); margin-top: 6px; }
+.chart { position: relative; height: 260px; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; position: sticky; top: 0; background: var(--panel); }
+td.n { text-align: right; font-variant-numeric: tabular-nums; }
+.scroll { max-height: 70vh; overflow: auto; }
+.tag { display: inline-block; padding: 1px 7px; border-radius: 10px; font-size: 12px; background: var(--chip); }
+.tag.DROP { background: var(--bad); color: #fff; } .tag.UP { background: var(--good); color: #fff; }
+.tag.PATH { background: var(--warn); color: #fff; }
+tr.off td { color: var(--muted); }
+input[type=text], select { font: inherit; padding: 4px 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--panel); color: var(--ink); }
+.msg { font-size: 13px; color: var(--muted); }
+code { background: var(--chip); padding: 1px 5px; border-radius: 4px; }
+.sum { display: flex; gap: 18px; flex-wrap: wrap; font-size: 13px; color: var(--muted); margin-bottom: 10px; }
+.sum b { color: var(--ink); font-variant-numeric: tabular-nums; }
+@media (max-width: 600px) { .chart { height: 220px; } .card .v { font-size: 19px; } nav { margin-left: 0; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Line Monitor</h1>
+  <span id="state">Loading…</span>
+  <nav>
+    <button data-tab="line" class="on">Line</button>
+    <button data-tab="events">Events</button>
+    <button data-tab="devices">Devices</button>
+    <button data-tab="speed">Speed tests</button>
+    <button data-tab="spectrum">Spectrum</button>
+    <button data-tab="alerts">Alerts</button>
+  </nav>
+</header>
+<main>
+<section id="line" class="on">
+  <div class="cards" id="cards"></div>
+  <div class="bar">
+    <span class="msg">Show</span>
+    <div class="seg" id="range">
+      <button data-d="1">24 h</button><button data-d="7" class="on">7 days</button><button data-d="30">30 days</button><button data-d="0">All</button>
+    </div>
+  </div>
+  <div class="sum" id="rsum"></div>
+  <div class="grid">
+    <div class="panel"><h2>Drops per day</h2><div class="chart"><canvas id="cDays"></canvas></div>
+      <div class="note">Night 00:00–06:59, day 07:00–16:59, evening 17:00–23:59. Router swaps and engineer work are not counted.</div></div>
+    <div class="panel"><h2>Drops by hour of day</h2><div class="chart"><canvas id="cHours"></canvas></div></div>
+    <div class="panel"><h2>Downstream sync</h2><div class="chart"><canvas id="cSync"></canvas></div>
+      <div class="note">Line = highest sync in each interval; dots = rate at each reconnect.</div></div>
+    <div class="panel"><h2>Noise margin</h2><div class="chart"><canvas id="cSnr"></canvas></div>
+      <div class="note">Lowest margin in each interval. Dips towards 0 dB come before drops.</div></div>
+    <div class="panel" style="grid-column: 1 / -1"><h2 id="errTitle">Downstream errors per hour</h2><div class="chart"><canvas id="cErr"></canvas></div>
+      <div class="note">CRC errors (bars, left) and severely errored seconds (line, right).</div></div>
+  </div>
+</section>
+
+<section id="events">
+  <div class="bar">
+    <div class="seg" id="erange"><button data-d="1">24 h</button><button data-d="7" class="on">7 days</button><button data-d="30">30 days</button><button data-d="0">All</button></div>
+    <select id="efilter"><option value="">All events</option><option value="DROP">Drops only</option><option value="UP">Reconnects</option>
+      <option value="RATE">Rate changes</option><option value="PATH">Data path</option><option value="EXCLUDED">Excluded (swaps, engineer)</option><option value="MONITOR">Monitor</option></select>
+    <span class="msg" id="ecount"></span>
+  </div>
+  <div class="panel scroll"><table><thead><tr><th>Time</th><th>Type</th><th>Detail</th><th class="n">Down</th><th class="n">Margin</th></tr></thead><tbody id="etable"></tbody></table></div>
+</section>
+
+<section id="devices">
+  <div class="bar"><button class="btn" id="scanBtn">Scan now</button><span class="msg" id="dmsg"></span></div>
+  <div class="panel scroll"><table><thead><tr><th>Device</th><th>Label</th><th>IP</th><th>MAC</th><th>Link</th><th>Status</th><th>First seen</th><th>Known</th><th>Watch</th></tr></thead><tbody id="dtable"></tbody></table></div>
+  <p class="msg">Names come from the FRITZ!Box. Untick <b>Known</b> to flag a device; tick <b>Watch</b> to get an alert when it goes offline. A new device triggers an alert.</p>
+</section>
+
+<section id="speed">
+  <div class="bar"><button class="btn" id="speedBtn">Run a test now</button><span class="msg" id="smsg"></span></div>
+  <div class="panel"><h2>Speed tests</h2><div class="chart"><canvas id="cSpeed"></canvas></div>
+    <div class="note">Download and upload against the line's sync rate at the time. Results include any other traffic in the house at the time.</div></div>
+  <div class="panel scroll" style="margin-top:12px"><table><thead><tr><th>Time</th><th>Trigger</th><th class="n">Down (Mbit/s)</th><th class="n">Up (Mbit/s)</th><th class="n">Ping (ms)</th><th class="n">Sync (Mbit/s)</th><th>Server / error</th></tr></thead><tbody id="stable"></tbody></table></div>
+</section>
+
+<section id="spectrum">
+  <div class="bar"><button class="btn" id="specBtn">Take a snapshot now</button><span class="msg" id="specMsg"></span></div>
+  <div class="bar">
+    <select id="specKind">
+      <option value="qln">Quiet line noise (QLN)</option><option value="snr">SNR per tone</option>
+      <option value="bits">Bit loading</option><option value="hlog">Channel attenuation (Hlog)</option></select>
+    <label class="msg"><input type="checkbox" id="specScaled"> zoom to data</label>
+    <span class="msg">Compare</span><select id="specA"></select><span class="msg">with</span><select id="specB"></select>
+  </div>
+  <div class="grid">
+    <div class="panel"><h2 id="specTA">A</h2><div id="specIA"></div><pre class="msg" id="specSA" style="white-space:pre-wrap;max-height:220px;overflow:auto"></pre></div>
+    <div class="panel"><h2 id="specTB">B</h2><div id="specIB"></div><pre class="msg" id="specSB" style="white-space:pre-wrap;max-height:220px;overflow:auto"></pre></div>
+  </div>
+  <p class="msg" id="specNote"></p>
+  <div class="panel scroll" style="margin-top:12px"><h2>Snapshots</h2><table><thead><tr><th>Time</th><th>Trigger</th><th>Result</th><th class="n">Seconds</th></tr></thead><tbody id="specTable"></tbody></table></div>
+</section>
+
+<section id="alerts">
+  <div class="bar"><button class="btn" id="testBtn">Send a test alert</button><button class="btn" id="sumBtn">Send yesterday's summary</button><span class="msg" id="amsg"></span></div>
+  <div class="grid">
+    <div class="panel"><h2>Set-up</h2><div id="aset" class="msg"></div></div>
+    <div class="panel"><h2>Yesterday</h2><div id="ysum" class="msg" style="white-space:pre-line"></div></div>
+  </div>
+  <div class="panel scroll" style="margin-top:12px"><h2>Alert log</h2><table><thead><tr><th>Time</th><th>Title</th><th>Message</th><th>Status</th></tr></thead><tbody id="atable"></tbody></table></div>
+</section>
+</main>
+
+<script src="chart.umd.js"></script>
+<script>
+const $ = s => document.querySelector(s);
+const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const pad = n => String(n).padStart(2, "0");
+const DAYS = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"], MON = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+const fT = ms => { const d = new Date(ms); return `${DAYS[d.getDay()]} ${d.getDate()} ${MON[d.getMonth()]} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const fS = ms => { const d = new Date(ms); return `${fT(ms)}:${pad(d.getSeconds())}`; };
+const fN = (v, dp = 0) => v == null ? "–" : Number(v).toLocaleString("en-GB", {maximumFractionDigits: dp, minimumFractionDigits: dp});
+const fDur = s => s == null ? "–" : s < 120 ? `${Math.round(s)} s` : s < 7200 ? `${Math.round(s / 60)} min` : `${(s / 3600).toFixed(1)} h`;
+const api = (u, opt) => fetch(u, opt).then(r => r.json());
+const post = (u, body) => api(u, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body || {})});
+
+let charts = {}, range = 7, erange = 7, tab = "line";
+function chart(id, cfg) {
+  if (charts[id]) charts[id].destroy();
+  const ink = css("--muted"), grid = css("--line");
+  cfg.options = Object.assign({responsive: true, maintainAspectRatio: false, animation: false,
+    interaction: {mode: "nearest", intersect: false}}, cfg.options || {});
+  const sc = cfg.options.scales || {};
+  for (const k in sc) { sc[k].ticks = Object.assign({color: ink}, sc[k].ticks || {}); sc[k].grid = Object.assign({color: grid}, sc[k].grid || {}); if (sc[k].title) sc[k].title.color = ink; }
+  cfg.options.plugins = Object.assign({legend: {labels: {color: ink, boxWidth: 12}}}, cfg.options.plugins || {});
+  charts[id] = new Chart(document.getElementById(id), cfg);
+}
+const timeAxis = (from, to) => ({type: "linear", min: from, max: to, ticks: {maxTicksLimit: 8, callback: v => {
+  const d = new Date(v); return (to - from) > 2.5 * 864e5 ? `${DAYS[d.getDay()]} ${d.getDate()} ${MON[d.getMonth()]}` : `${pad(d.getHours())}:${pad(d.getMinutes())}`; }}});
+const timeTip = {callbacks: {title: items => items.length ? fT(items[0].parsed.x) : ""}};
+
+async function loadStatus() {
+  const s = await api("/api/status");
+  const live = s.live && !s.live.error ? s.live : null;
+  const up = (s.link || "").toLowerCase() === "up" || (live && live.status === "Up");
+  $("#state").innerHTML = !s.monitor_ok ? `<span class="bad">Monitor not logging</span> · last reading ${s.last_reading ? fT(s.last_reading) : "never"}`
+    : `${up ? '<span class="good">Line up</span>' : '<span class="bad">Line down</span>'} · updated ${fS(s.last_reading)}`;
+  const hrs = s.hours_since_drop;
+  const card = (k, v, sub, cls = "") => `<div class="card"><div class="k">${k}</div><div class="v ${cls}">${v}</div><div class="s">${sub || ""}</div></div>`;
+  $("#cards").innerHTML = [
+    card("Downstream sync", `${fN(s.down_kbit)} <small>kbit/s</small>`, live && live.down_max ? `attainable ${fN(live.down_max)} kbit/s` : `up ${fN(s.up_kbit)} kbit/s`),
+    card("Noise margin", `${fN(s.margin_down, 1)} / ${fN(s.margin_up, 1)} dB`, "down / up", s.margin_down != null && s.margin_down < 4 ? "warn" : ""),
+    card("Attenuation", `${fN(s.atten_down, 1)} / ${fN(s.atten_up, 1)} dB`, `data path: ${esc(s.data_path || "–")}`),
+    card("Since last drop", hrs == null ? "–" : hrs < 1 ? `${Math.round(hrs * 60)} min` : `${fN(hrs, 1)} h`, s.last_drop ? fT(s.last_drop) : "", hrs != null && hrs < 1 ? "bad" : ""),
+    card("Drops", `${s.drops_today} <small>today</small>`, `${s.drops_24h} in 24 h · ${s.drops_7d} in 7 days (${fN(s.drops_7d / 7, 1)}/day)`, s.drops_24h >= 5 ? "bad" : s.drops_24h ? "warn" : "good"),
+    card("Errors, last hour", `${fN(s.errors_1h.crc)} <small>CRC</small>`, `${fN(s.errors_1h.es)} errored s · ${fN(s.errors_1h.ses)} severely`, s.errors_1h.ses > 10 ? "warn" : ""),
+    card("Last speed test", s.last_speedtest ? `${fN(+s.last_speedtest.download_mbit, 1)} <small>Mbit/s</small>` : "–", s.last_speedtest ? `${fN(+s.last_speedtest.upload_mbit, 1)} up · ${esc(s.last_speedtest.time.slice(5, 16))}` : "none yet"),
+    card("Devices", `${s.devices.online} <small>online</small>`, `${s.devices.total} known to the router${s.devices.unknown ? ` · <span class="warn">${s.devices.unknown} unrecognised</span>` : ""}`),
+  ].join("");
+}
+
+async function loadLine() {
+  const d = await api(`/api/line?days=${range}`);
+  const sm = d.summary;
+  $("#rsum").innerHTML = `<span><b>${sm.drops}</b> drops (${fN(sm.drops / Math.max(sm.days, 1 / 24), 1)} a day)</span>
+    <span>average outage <b>${fDur(sm.avg_outage)}</b>, longest <b>${fDur(sm.max_outage)}</b></span>
+    <span>average reconnect sync <b>${fN(sm.avg_reconnect)}</b> kbit/s</span>
+    <span>CRC <b>${fN(sm.crc)}</b> · errored s <b>${fN(sm.es)}</b> · severely errored <b>${fN(sm.ses)}</b></span>`;
+  const days = Object.keys(d.per_day).sort();
+  const lab = days.map(k => { const t = new Date(k + "T12:00"); return `${DAYS[t.getDay()]} ${t.getDate()}`; });
+  chart("cDays", {type: "bar", data: {labels: lab, datasets: [
+      {label: "Night", data: days.map(k => d.per_day[k].night), backgroundColor: css("--s1")},
+      {label: "Day", data: days.map(k => d.per_day[k].day), backgroundColor: css("--s3")},
+      {label: "Evening", data: days.map(k => d.per_day[k].evening), backgroundColor: css("--s2")}]},
+    options: {scales: {x: {stacked: true}, y: {stacked: true, beginAtZero: true, ticks: {precision: 0}}}}});
+  chart("cHours", {type: "bar", data: {labels: [...Array(24).keys()].map(h => pad(h)), datasets: [
+      {label: "Drops", data: d.by_hour, backgroundColor: [...Array(24).keys()].map(h => h < 7 ? css("--s1") : h < 17 ? css("--s3") : css("--s2"))}]},
+    options: {plugins: {legend: {display: false}}, scales: {x: {}, y: {beginAtZero: true, ticks: {precision: 0}}}}});
+  chart("cSync", {type: "line", data: {datasets: [
+      {label: "Sync (kbit/s)", data: d.series.filter(p => p[1]).map(p => ({x: p[0], y: p[1]})), borderColor: css("--s1"), borderWidth: 1.5, pointRadius: 0, stepped: true},
+      {label: "At reconnect", type: "scatter", data: d.reconnects.map(p => ({x: p[0], y: p[1]})), backgroundColor: css("--s2"), pointRadius: 3}]},
+    options: {scales: {x: timeAxis(d.from, d.to), y: {title: {display: true, text: "kbit/s"}}}, plugins: {tooltip: timeTip}}});
+  chart("cSnr", {type: "line", data: {datasets: [
+      {label: "Down margin (dB)", data: d.series.map(p => ({x: p[0], y: p[2]})), borderColor: css("--s1"), borderWidth: 1.5, pointRadius: 0, spanGaps: false},
+      {label: "Up margin (dB)", data: d.series.map(p => ({x: p[0], y: p[3]})), borderColor: css("--s3"), borderWidth: 1, pointRadius: 0}]},
+    options: {scales: {x: timeAxis(d.from, d.to), y: {suggestedMin: 0, title: {display: true, text: "dB"}}}, plugins: {tooltip: timeTip}}});
+  $("#errTitle").textContent = d.error_bucket === 3600 ? "Downstream errors per hour" : "Downstream errors per day";
+  chart("cErr", {type: "bar", data: {datasets: [
+      {label: "CRC errors", data: d.errors.map(e => ({x: e[0] + d.error_bucket * 500, y: e[1]})), backgroundColor: css("--s3"), yAxisID: "y", barPercentage: 1, categoryPercentage: 1},
+      {label: "Severely errored secs", type: "line", data: d.errors.map(e => ({x: e[0] + d.error_bucket * 500, y: e[3]})), borderColor: css("--s2"), borderWidth: 1.5, pointRadius: 0, yAxisID: "y2"}]},
+    options: {scales: {x: timeAxis(d.from, d.to), y: {beginAtZero: true, title: {display: true, text: "CRC"}}, y2: {position: "right", beginAtZero: true, grid: {drawOnChartArea: false}, title: {display: true, text: "SES"}}},
+      plugins: {tooltip: timeTip}}});
+}
+
+async function loadEvents() {
+  const ev = await api(`/api/events?days=${erange}`);
+  const f = $("#efilter").value;
+  const rows = ev.filter(e => !f || e.kind === f);
+  $("#ecount").textContent = `${rows.length} events`;
+  $("#etable").innerHTML = rows.slice(0, 2000).map(e => `<tr><td>${fS(e.t)}</td><td><span class="tag ${e.kind}">${e.kind === "EXCLUDED" ? esc(e.note) : e.kind}</span></td>
+    <td>${esc(e.detail)}</td><td class="n">${e.down ? fN(e.down) : ""}</td><td class="n">${e.margin != null ? fN(e.margin, 1) : ""}</td></tr>`).join("");
+}
+
+async function loadDevices() {
+  const d = await api("/api/devices");
+  const sc = d.scan || {};
+  $("#dmsg").innerHTML = sc.error ? `<span class="bad">Last scan failed: ${esc(sc.error)}</span>` : sc.last_scan ? `Last scan ${fS(sc.last_scan * 1000)}, ${sc.count} devices` : "Not scanned yet";
+  $("#dtable").innerHTML = d.devices.map(v => `<tr class="${v.active ? "" : "off"}">
+    <td>${esc(v.name || "(no name)")}${v.known ? "" : ' <span class="tag PATH">new</span>'}</td>
+    <td><input type="text" value="${esc(v.label || "")}" data-mac="${v.mac}" data-k="label" placeholder="label" size="12"></td>
+    <td>${esc(v.ip)}</td><td><code>${esc(v.mac)}</code></td><td>${esc(v.iface)}${v.speed && v.speed !== "0" ? ` ${esc(v.speed)} Mbit/s` : ""}</td>
+    <td>${v.active ? '<span class="good">online</span>' : v.last_seen ? "seen " + fT(v.last_seen) : "offline"}</td>
+    <td>${v.first_seen ? fT(v.first_seen) : ""}</td>
+    <td><input type="checkbox" data-mac="${v.mac}" data-k="known" ${v.known ? "checked" : ""}></td>
+    <td><input type="checkbox" data-mac="${v.mac}" data-k="watch" ${v.watch ? "checked" : ""}></td></tr>`).join("");
+}
+$("#dtable").addEventListener("change", e => {
+  const el = e.target, mac = el.dataset.mac; if (!mac) return;
+  post("/api/devices/update", {mac, [el.dataset.k]: el.type === "checkbox" ? el.checked : el.value}).then(loadDevices);
+});
+$("#scanBtn").onclick = () => { $("#dmsg").textContent = "Scanning…"; post("/api/devices/scan").then(r => { $("#dmsg").textContent = r.message || r.error; loadDevices(); }); };
+
+async function loadSpeed() {
+  const d = await api("/api/speedtests");
+  if (d.running) $("#smsg").textContent = "A test is running…";
+  const ok = d.tests.filter(t => t.download_mbit).reverse();
+  const pts = k => ok.map(t => ({x: new Date(t.time.replace(" ", "T")).getTime(), y: +t[k]}));
+  chart("cSpeed", {type: "line", data: {datasets: [
+      {label: "Download", data: pts("download_mbit"), borderColor: css("--s1"), backgroundColor: css("--s1"), pointRadius: 3},
+      {label: "Upload", data: pts("upload_mbit"), borderColor: css("--s4"), backgroundColor: css("--s4"), pointRadius: 3},
+      {label: "Sync", data: ok.filter(t => t.sync_kbit).map(t => ({x: new Date(t.time.replace(" ", "T")).getTime(), y: t.sync_kbit / 1000})), borderColor: css("--s3"), borderDash: [4, 4], pointRadius: 0}]},
+    options: {scales: {x: ok.length ? timeAxis(pts("download_mbit")[0].x - 36e5, Date.now()) : {type: "linear"}, y: {beginAtZero: true, title: {display: true, text: "Mbit/s"}}}, plugins: {tooltip: timeTip}}});
+  $("#stable").innerHTML = d.tests.map(t => `<tr><td>${esc(t.time)}</td><td>${esc(t.trigger)}</td><td class="n">${esc(t.download_mbit)}</td><td class="n">${esc(t.upload_mbit)}</td>
+    <td class="n">${esc(t.ping_ms)}</td><td class="n">${t.sync_kbit ? fN(t.sync_kbit / 1000, 1) : ""}</td><td>${t.error ? `<span class="bad">${esc(t.error)}</span>` : esc(t.server)}</td></tr>`).join("");
+}
+$("#speedBtn").onclick = () => post("/api/speedtest/run").then(r => { $("#smsg").textContent = r.message; setTimeout(loadSpeed, 70000); });
+
+let spec = [];
+async function loadSpectrum() {
+  const d = await api("/api/spectrum");
+  spec = d.snapshots;
+  $("#specMsg").textContent = d.running ? "A snapshot is running…" : "";
+  $("#specNote").innerHTML = `Snapshots read the FRITZ!Box's per-frequency data using <a href="https://github.com/janh/go-dsl" target="_blank" rel="noopener">go-dsl</a>.
+    ${d.enabled ? `Automatic snapshots at ${esc(d.times)}${d.after_drop ? ", and three minutes after a drop (at most one every 30 min)" : ""}.` : "Automatic snapshots are off."}
+    REIN usually shows as raised noise (QLN) or dips in SNR/bit loading in the evening snapshot that are not in the daytime one.`;
+  const ok = spec.filter(s => s.ok);
+  const opt = ok.map(s => `<option value="${s.id}">${fT(s.time)} · ${esc(s.trigger)}</option>`).join("");
+  const keepA = $("#specA").value, keepB = $("#specB").value;
+  $("#specA").innerHTML = opt; $("#specB").innerHTML = opt;
+  const day = ok.find(s => { const h = new Date(s.time).getHours(); return h >= 10 && h < 16; });
+  $("#specB").value = ok.some(s => s.id === keepB) ? keepB : (ok[0] ? ok[0].id : "");
+  $("#specA").value = ok.some(s => s.id === keepA) ? keepA : (day && day.id !== $("#specB").value ? day.id : ok[1] ? ok[1].id : $("#specB").value);
+  drawSpectrum();
+  $("#specTable").innerHTML = spec.map(s => `<tr><td>${fS(s.time)}</td><td>${esc(s.trigger)}</td>
+    <td>${s.ok ? '<span class="good">ok</span>' : `<span class="bad">${esc(s.error)}</span>`}</td><td class="n">${s.seconds ?? ""}</td></tr>`).join("");
+}
+function drawSpectrum() {
+  const kind = $("#specKind").value + ($("#specScaled").checked ? "_scaled" : "");
+  for (const side of ["A", "B"]) {
+    const s = spec.find(x => x.id === $("#spec" + side).value);
+    $("#specT" + side).textContent = s ? `${side}: ${fT(s.time)}` : `${side}: no snapshot yet`;
+    $("#specI" + side).innerHTML = s && s.files.includes(kind + ".svg") ? `<img src="/spectrum/${s.id}/${kind}.svg" style="width:100%;background:#fff;border-radius:4px" alt="${kind}">`
+      : s ? '<p class="msg">This graph is not in this snapshot.</p>' : "";
+    $("#specS" + side).textContent = s ? (s.summary || "") : "";
+  }
+}
+["#specKind", "#specScaled", "#specA", "#specB"].forEach(id => $(id).onchange = drawSpectrum);
+$("#specBtn").onclick = () => post("/api/spectrum/run").then(r => { $("#specMsg").textContent = r.message; setTimeout(loadSpectrum, 90000); });
+
+async function loadAlerts() {
+  const d = await api("/api/alerts"), s = d.settings;
+  const ch = d.channels.length ? d.channels.join(" and ") : '<span class="warn">none set up yet</span>';
+  $("#aset").innerHTML = `<p>Channels: <b>${ch}</b>${d.queued ? ` · ${d.queued} waiting to send` : ""}</p>
+    ${s.ntfy_url ? `<p>Phone: install the <b>ntfy</b> app and subscribe to <code>${esc(s.ntfy_url)}</code></p>` : "<p>To get phone alerts, set <code>ntfy_url</code> in the config file.</p>"}
+    ${s.email_to ? `<p>E-mail to <b>${esc(s.email_to)}</b> via ${esc(s.smtp_host)}</p>` : ""}
+    <p>Drop alerts: <b>${s.drop_alerts ? "on" : "off"}</b>, bursts summarised every ${esc(s.batch_minutes)} min · daily summary at <b>${esc(s.daily_summary || "off")}</b></p>
+    <p>Speed tests: <b>${s.speedtest_enabled ? esc(s.speedtest_times) : "off"}</b> · device scan every ${esc(s.scan_minutes)} min, watched devices alert after ${esc(s.offline_alert_minutes)} min offline</p>
+    <p>Not counted as drops: ${s.exclude.length ? s.exclude.map(w => `${esc(w[2])} (${fT(w[0])}–${fT(w[1]).slice(-5)})`).join("; ") : "none"}</p>
+    <p>Settings file: <code>${esc(s.config)}</code>. After editing it, run <code>sudo systemctl restart netmon</code>.</p>`;
+  $("#atable").innerHTML = d.log.map(a => `<tr><td>${esc(a.time)}</td><td>${esc(a.title)}</td><td style="white-space:pre-line">${esc(a.message)}</td>
+    <td>${a.status === "sent" ? '<span class="good">sent</span>' : `<span class="bad">${esc(a.status)}</span>`}</td></tr>`).join("");
+  api("/api/summary").then(r => $("#ysum").textContent = r.text);
+}
+$("#testBtn").onclick = () => post("/api/alerts/test").then(r => { $("#amsg").textContent = r.message; setTimeout(loadAlerts, 3000); });
+$("#sumBtn").onclick = () => post("/api/alerts/summary").then(r => { $("#amsg").textContent = r.message; setTimeout(loadAlerts, 3000); });
+
+function seg(id, cb) { $(id).addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return;
+  $(id).querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); cb(+b.dataset.d); }); }
+seg("#range", d => { range = d; loadLine(); });
+seg("#erange", d => { erange = d; loadEvents(); });
+$("#efilter").onchange = loadEvents;
+const loaders = {line: () => (loadStatus(), loadLine()), events: loadEvents, devices: loadDevices, speed: loadSpeed, spectrum: loadSpectrum, alerts: loadAlerts};
+document.querySelector("nav").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return;
+  tab = b.dataset.tab; document.querySelectorAll("nav button").forEach(x => x.classList.toggle("on", x === b));
+  document.querySelectorAll("section").forEach(s => s.classList.toggle("on", s.id === tab));
+  try { localStorage.setItem("tab", tab); } catch (e) {}
+  loaders[tab](); });
+loadStatus();
+try { const t = localStorage.getItem("tab"); if (t && loaders[t]) document.querySelector(`nav button[data-tab="${t}"]`).click(); else loaders.line(); } catch (e) { loaders.line(); }
+setInterval(() => { loadStatus().catch(() => $("#state").innerHTML = '<span class="bad">Pi not responding</span>'); if (tab === "line") loadLine(); }, 60000);
+if (typeof Chart === "undefined") $("#state").textContent = "Chart library missing: charts won't draw.";
+</script>
+</body>
+</html>

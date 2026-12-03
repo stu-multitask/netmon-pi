@@ -1,0 +1,5 @@
+bin/dsl is go-dsl by Jan Hoffmann, https://github.com/janh/go-dsl
+Built unmodified from commit a460f78d7d0037aad0c8a34f41aa0d72beebc89c (9 Jul 2025)
+for linux/arm (GOARM=7), static, without the GUI. The only change was to go.mod
+(replace lines pointing the golang.org/x modules at their GitHub mirrors) for the build.
+Licence: Mozilla Public License 2.0 (go-dsl-LICENSE-MPL-2.0.txt). Source: the link above.

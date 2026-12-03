@@ -1,0 +1,57 @@
+# netmon settings. After editing: sudo systemctl restart netmon
+
+[general]
+# Web page port: open http://pi-smoke.local:PORT/ on the home network
+port = 8080
+# Where fritzdump-resync.sh writes its weekly CSV files
+data_dir = ~/fritzdump
+# Optional password for the web page (any user name). Leave empty for none.
+password =
+
+[fritzbox]
+host = 192.168.178.1
+user = __FRITZ_USER__
+password_file = ~/.fritzdump-pass
+
+[exclude]
+# Times not counted as drops (router swaps, engineer work): start | end | label
+swap1 = 2026-10-31 18:08 | 2026-10-31 18:55 | Router swap
+swap2 = 2026-11-01 13:38 | 2026-11-01 14:02 | Router swap
+swap3 = 2026-11-02 16:50 | 2026-11-02 17:23 | Router swap
+eng1 = 2026-11-13 12:20 | 2026-11-13 15:00 | Engineer work
+eng2 = 2026-11-14 08:30 | 2026-11-14 12:27 | Engineer work
+
+[devices]
+enabled = yes
+scan_minutes = 5
+# Alert when a device marked "Watch" has been offline this long
+offline_alert_minutes = 10
+new_device_alerts = yes
+
+[speedtest]
+enabled = yes
+# Times of day for automatic tests (keep it to a few: each one uses the whole line for ~30 s)
+times = 03:30, 12:30, 20:30
+command = speedtest-cli --json --secure
+# Alert if download is below this % of the sync rate (0 = never)
+alert_below_pct = 50
+timeout = 150
+
+[alerts]
+# Phone alerts: install the free "ntfy" app and subscribe to this topic URL.
+# Anyone who knows the topic name can read it, so keep the random name.
+ntfy_url = https://ntfy.sh/__NTFY_TOPIC__
+ntfy_token =
+# Optional e-mail alerts (SMTP with STARTTLS)
+email_to =
+email_from =
+smtp_host =
+smtp_port = 587
+smtp_user =
+smtp_password =
+drop_alerts = yes
+# Several drops within this many minutes are sent as one summary
+batch_minutes = 30
+data_path_alerts = yes
+# Daily summary of yesterday's drops and errors (HH:MM, empty = off)
+daily_summary = 09:00
