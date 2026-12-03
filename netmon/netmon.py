@@ -29,7 +29,7 @@ cfg.read_dict({
     "speedtest": {"enabled": "yes", "times": "03:30, 12:30, 20:30", "command": "speedtest-cli --json --secure",
                   "alert_below_pct": "50", "timeout": "150"},
     "spectrum": {"enabled": "yes", "binary": os.path.join(HERE, "bin", "dsl"), "times": "01:00, 13:00, 18:30, 21:30",
-                 "after_drop": "yes", "min_gap_minutes": "30", "keep_days": "60", "load_support_data": "1", "timeout": "240"},
+                 "after_drop": "yes", "min_gap_minutes": "10", "keep_days": "60", "load_support_data": "1", "timeout": "240"},
     "alerts": {"ntfy_url": "", "ntfy_token": "", "email_to": "", "email_from": "", "smtp_host": "", "smtp_port": "587",
                "smtp_user": "", "smtp_password": "", "drop_alerts": "yes", "batch_minutes": "30",
                "data_path_alerts": "yes", "daily_summary": "09:00"},
@@ -557,7 +557,8 @@ def api_spectrum():
             m["files"] = [f for f in SPEC_FILES if f.endswith(".svg") and os.path.exists(os.path.join(SPEC_DIR, sid, f))]
             out.append(m)
     return {"snapshots": out, "running": SPEC_LOCK.locked(), "enabled": yes("spectrum", "enabled"),
-            "times": cfg["spectrum"]["times"], "after_drop": yes("spectrum", "after_drop")}
+            "times": cfg["spectrum"]["times"], "after_drop": yes("spectrum", "after_drop"),
+            "min_gap": cfg["spectrum"]["min_gap_minutes"]}
 
 
 # ----------------------------------------------------------------- speed tests

@@ -281,7 +281,7 @@ async function loadSpectrum() {
   spec = d.snapshots;
   $("#specMsg").textContent = d.running ? "A snapshot is running…" : "";
   $("#specNote").innerHTML = `Snapshots read the FRITZ!Box's per-frequency data using <a href="https://github.com/janh/go-dsl" target="_blank" rel="noopener">go-dsl</a>.
-    ${d.enabled ? `Automatic snapshots at ${esc(d.times)}${d.after_drop ? ", and three minutes after a drop (at most one every 30 min)" : ""}.` : "Automatic snapshots are off."}
+    ${d.enabled ? `Automatic snapshots at ${esc(d.times)}${d.after_drop ? ", and three minutes after the line reconnects from a drop (spaced at least ${esc(d.min_gap)} min apart)" : ""}.` : "Automatic snapshots are off."}
     REIN usually shows as raised noise (QLN) or dips in SNR/bit loading in the evening snapshot that are not in the daytime one.`;
   const ok = spec.filter(s => s.ok);
   const opt = ok.map(s => `<option value="${s.id}">${fT(s.time)} · ${esc(s.trigger)}</option>`).join("");

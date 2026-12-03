@@ -37,6 +37,16 @@ command = speedtest-cli --json --secure
 alert_below_pct = 50
 timeout = 150
 
+[spectrum]
+# Per-frequency snapshots with go-dsl (Spectrum tab)
+enabled = yes
+times = 01:00, 13:00, 18:30, 21:30
+# Also take one 3 minutes after the line reconnects from a drop
+after_drop = yes
+# No more than one automatic snapshot this often (manual snapshots ignore it)
+min_gap_minutes = 10
+keep_days = 60
+
 [alerts]
 # Phone alerts: install the free "ntfy" app and subscribe to this topic URL.
 # Anyone who knows the topic name can read it, so keep the random name.
