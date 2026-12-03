@@ -124,7 +124,7 @@ code { background: var(--chip); padding: 1px 5px; border-radius: 4px; }
 </section>
 
 <section id="spectrum">
-  <div class="bar"><button class="btn" id="specBtn">Take a snapshot now</button><span class="msg" id="specMsg"></span></div>
+  <div class="bar"><button class="btn" id="specBtn">Take a snapshot now</button><a class="btn" id="specDl" href="#" style="text-decoration:none">Download both snapshots (zip)</a><span class="msg" id="specMsg"></span></div>
   <div class="bar">
     <select id="specKind">
       <option value="qln">Quiet line noise (QLN)</option><option value="snr">SNR per tone</option>
@@ -302,9 +302,12 @@ function drawSpectrum() {
     $("#specI" + side).innerHTML = s && s.files.includes(kind + ".svg") ? `<img src="/spectrum/${s.id}/${kind}.svg" style="width:100%;background:#fff;border-radius:4px" alt="${kind}">`
       : s ? '<p class="msg">This graph is not in this snapshot.</p>' : "";
     $("#specS" + side).textContent = s ? (s.summary || "") : "";
+    if (s && s.files.includes(kind + ".svg")) $("#specI" + side).innerHTML += `<a class="msg" href="/spectrum/${s.id}/${kind}.svg" download="${s.id}_${kind}.svg">Save this graph</a>`;
   }
 }
 ["#specKind", "#specScaled", "#specA", "#specB"].forEach(id => $(id).onchange = drawSpectrum);
+$("#specDl").onclick = e => { e.preventDefault(); const ids = [...new Set([$("#specA").value, $("#specB").value].filter(Boolean))];
+  if (ids.length) location.href = "/spectrum/download?" + ids.map(i => "id=" + i).join("&"); };
 $("#specBtn").onclick = () => post("/api/spectrum/run").then(r => { $("#specMsg").textContent = r.message; setTimeout(loadSpectrum, 90000); });
 
 async function loadAlerts() {

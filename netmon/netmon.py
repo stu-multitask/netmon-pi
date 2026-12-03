@@ -856,6 +856,24 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(404, b"not found", "text/plain")
         if u.path == "/api/spectrum":
             return self._send(200, api_spectrum())
+        if u.path == "/spectrum/download":
+            import zipfile
+            ids = [i for i in parse_qs(u.query).get("id", []) if re.match(r"^\d{8}_\d{6}$", i)][:10]
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+                for i in ids:
+                    for fn in SPEC_FILES:
+                        fp = os.path.join(SPEC_DIR, i, fn)
+                        if os.path.isfile(fp):
+                            z.write(fp, f"{i}/{fn}")
+            body = buf.getvalue()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/zip")
+            self.send_header("Content-Disposition", f'attachment; filename="spectrum_{"_vs_".join(ids) or "none"}.zip"')
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         name = "index.html" if u.path in ("/", "") else u.path.lstrip("/")
         p = os.path.realpath(os.path.join(HERE, "static", name))
         if not p.startswith(os.path.realpath(os.path.join(HERE, "static")) + os.sep) or not os.path.isfile(p):
