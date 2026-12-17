@@ -18,7 +18,9 @@ Output: ~/cwmp/cwmp-log.txt (readable log) and ~/cwmp/cwmp-YYYYmmdd-HHMM.pcap
 import argparse, hashlib, html, os, re, struct, sys, time, urllib.parse, urllib.request
 
 sys.path.insert(0, os.path.expanduser("~/netmon"))
+_argv, sys.argv = sys.argv, sys.argv[:1]  # netmon treats argv[1] as a config path
 import netmon  # noqa: E402  (reads ~/netmon/config.ini and the stored password)
+sys.argv = _argv
 
 OUT = os.path.expanduser("~/cwmp")
 SECRET = re.compile(r"pass|secret|key|pin\b|psk|username|user\b|\bauth", re.I)
