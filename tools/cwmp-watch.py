@@ -166,12 +166,14 @@ def watch(hours, iface, port):
         """Yield (raw_block_or_record, packet_bytes) from a pcap or pcapng stream."""
         if not pcapng:
             gh = first + readn(20)
-            endian = "<" if first in (b"\xd4\xc3\xb2\xa1", b"\x4d\x3c\xb2\xa1") else ">"
+            endian = "<" if first[0] in (0xd4, 0x4d, 0x34) else ">"
+            hlen = 24 if first in (b"\x34\xcd\xb2\xa1", b"\xa1\xb2\xcd\x34") else 16  # "modified" pcap
+            log(f"pcap magic {first.hex()}, {'little' if endian == '<' else 'big'}-endian, {hlen}-byte record headers")
             pf.write(gh)
             while True:
-                h = readn(16)
+                h = readn(hlen)
                 if h is None: return
-                incl = struct.unpack(endian + "IIII", h)[2]
+                incl = struct.unpack(endian + "IIII", h[:16])[2]
                 if incl > 262144: raise ValueError(f"bad pcap record length {incl}")
                 pkt = readn(incl)
                 if pkt is None: return
