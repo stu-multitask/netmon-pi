@@ -145,41 +145,94 @@ def watch(hours, iface, port):
     pcap_path = os.path.join(OUT, time.strftime("cwmp-%Y%m%d-%H%M.pcap"))
     log(f"Watching CWMP traffic on port {port} via capture interface {iface} for {hours} h. Ctrl+C to stop.")
     r = urllib.request.urlopen(url, timeout=600)
-    gh = r.read(24)
-    magic = gh[:4]
-    endian = "<" if magic in (b"\xd4\xc3\xb2\xa1", b"\x4d\x3c\xb2\xa1") else ">"
+
+    def readn(n):
+        buf = b""
+        while len(buf) < n:
+            chunk = r.read(n - len(buf))
+            if not chunk:
+                return None
+            buf += chunk
+        return buf
+
+    first = readn(4)
+    if first is None:
+        log("capture stream returned nothing"); return
+    pcapng = first == b"\x0a\x0d\x0d\x0a"
     conns, end, seen, total, beat = {}, time.time() + hours * 3600, 0, 0, time.time()
-    with open(pcap_path, "wb") as pf:
-        pf.write(gh)
-        while time.time() < end:
-            h = r.read(16)
-            if len(h) < 16:
-                log("capture stream ended")
-                break
-            ts, us, incl, orig = struct.unpack(endian + "IIII", h)
-            pkt = r.read(incl)
-            total += 1
-            if time.time() - beat > 3600:
-                log(f"still watching: {total} packets seen on the internet interface, {seen} of them CWMP")
-                beat = time.time()
-            t = find_tcp(pkt, port)
-            if not t:
-                continue
-            src, dst, sp, dp, seq, flags, pl = t
-            pf.write(h + pkt); pf.flush()
-            seen += 1
-            key = (src, sp, dst, dp) if dp == port else (dst, dp, src, sp)
-            c = conns.setdefault(key, {"up": {}, "down": {}, "t": time.time(), "fin": 0})
-            if pl:
-                c["up" if dp == port else "down"][seq] = pl
-            c["t"] = time.time()
-            if flags & 0x05:
-                c["fin"] += 1
-            for k in [k for k, v in conns.items() if v["fin"] >= 2 or time.time() - v["t"] > 120]:
-                flush(k, conns.pop(k))
+    pf = open(pcap_path.replace(".pcap", ".pcapng" if pcapng else ".pcap"), "wb")
+
+    def packets():
+        """Yield (raw_block_or_record, packet_bytes) from a pcap or pcapng stream."""
+        if not pcapng:
+            gh = first + readn(20)
+            endian = "<" if first in (b"\xd4\xc3\xb2\xa1", b"\x4d\x3c\xb2\xa1") else ">"
+            pf.write(gh)
+            while True:
+                h = readn(16)
+                if h is None: return
+                incl = struct.unpack(endian + "IIII", h)[2]
+                if incl > 262144: raise ValueError(f"bad pcap record length {incl}")
+                pkt = readn(incl)
+                if pkt is None: return
+                yield h + pkt, pkt
+        else:
+            btype = first
+            while True:
+                hdr = readn(4)  # block total length (byte order from section header)
+                if hdr is None: return
+                if btype == b"\x0a\x0d\x0d\x0a":
+                    bom = readn(4); endian = "<" if bom == b"\x4d\x3c\x2b\x1a" else ">"
+                    blen = struct.unpack(endian + "I", hdr)[0]
+                    rest = readn(blen - 12)
+                    blk = btype + hdr + bom + rest
+                    pf.write(blk); pf.flush()
+                else:
+                    blen = struct.unpack(endian + "I", hdr)[0]
+                    if blen < 12 or blen > 300000: raise ValueError(f"bad pcapng block length {blen}")
+                    rest = readn(blen - 8)
+                    if rest is None: return
+                    blk = btype + hdr + rest
+                    t = struct.unpack(endian + "I", btype)[0]
+                    if t == 1:  # interface description
+                        pf.write(blk); pf.flush()
+                    elif t == 6:  # enhanced packet
+                        cap = struct.unpack(endian + "I", rest[12:16])[0]
+                        yield blk, rest[20:20 + cap]
+                    elif t == 3:  # simple packet
+                        yield blk, rest[4:-4]
+                btype = readn(4)
+                if btype is None: return
+
+    log(f"capture format: {'pcapng' if pcapng else 'pcap'}")
+    for raw, pkt in packets():
+        if time.time() > end:
+            break
+        total += 1
+        if time.time() - beat > 3600:
+            log(f"still watching: {total} packets seen on the internet interface, {seen} of them CWMP")
+            beat = time.time()
+        t = find_tcp(pkt, port)
+        if not t:
+            continue
+        src, dst, sp, dp, seq, flags, pl = t
+        pf.write(raw); pf.flush()
+        seen += 1
+        key = (src, sp, dst, dp) if dp == port else (dst, dp, src, sp)
+        c = conns.setdefault(key, {"up": {}, "down": {}, "t": time.time(), "fin": 0})
+        if pl:
+            c["up" if dp == port else "down"][seq] = pl
+        c["t"] = time.time()
+        if flags & 0x05:
+            c["fin"] += 1
+        for k in [k for k, v in conns.items() if v["fin"] >= 2 or time.time() - v["t"] > 120]:
+            flush(k, conns.pop(k))
+    else:
+        log("capture stream ended")
     for k, v in conns.items():
         flush(k, v)
-    log(f"Stopped. {seen} CWMP packets kept in {pcap_path}")
+    pf.close()
+    log(f"Stopped. {seen} CWMP packets kept in {OUT}")
 
 
 def main():
