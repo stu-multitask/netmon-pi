@@ -59,25 +59,33 @@ def login():
 
 
 def find_tcp(pkt, port):
-    """Return (src, dst, sport, dport, seq, flags, payload) if pkt carries TCP to/from port."""
+    """Return (src, dst, sport, dport, seq, flags, payload) if pkt carries TCP (IPv4 or IPv6) to/from port."""
     for off in (0, 2, 4, 14, 18, 22, 26, 30):
-        if len(pkt) < off + 40 or pkt[off] >> 4 != 4:
+        if len(pkt) < off + 40:
             continue
-        ihl = (pkt[off] & 15) * 4
-        if ihl < 20 or pkt[off + 9] != 6:
+        v = pkt[off] >> 4
+        if v == 4:
+            ihl = (pkt[off] & 15) * 4
+            if ihl < 20 or pkt[off + 9] != 6:
+                continue
+            tot = struct.unpack("!H", pkt[off + 2:off + 4])[0]
+            t, end = off + ihl, (off + tot if tot else len(pkt))
+            src = ".".join(map(str, pkt[off + 12:off + 16])); dst = ".".join(map(str, pkt[off + 16:off + 20]))
+        elif v == 6:
+            if pkt[off + 6] != 6:
+                continue
+            plen = struct.unpack("!H", pkt[off + 4:off + 6])[0]
+            t, end = off + 40, off + 40 + plen
+            src = pkt[off + 8:off + 24].hex(); dst = pkt[off + 24:off + 40].hex()
+        else:
             continue
-        tot = struct.unpack("!H", pkt[off + 2:off + 4])[0]
-        t = off + ihl
         if len(pkt) < t + 20:
             continue
         sp, dp, seq = struct.unpack("!HHI", pkt[t:t + 8])
         if port not in (sp, dp):
             continue
         doff = (pkt[t + 12] >> 4) * 4
-        flags = pkt[t + 13]
-        end = min(len(pkt), off + tot) if tot else len(pkt)
-        src = ".".join(map(str, pkt[off + 12:off + 16])); dst = ".".join(map(str, pkt[off + 16:off + 20]))
-        return src, dst, sp, dp, seq, flags, pkt[t + doff:end]
+        return src, dst, sp, dp, seq, pkt[t + 13], pkt[t + doff:min(len(pkt), end)]
     return None
 
 
@@ -140,7 +148,7 @@ def watch(hours, iface, port):
     gh = r.read(24)
     magic = gh[:4]
     endian = "<" if magic in (b"\xd4\xc3\xb2\xa1", b"\x4d\x3c\xb2\xa1") else ">"
-    conns, end, seen = {}, time.time() + hours * 3600, 0
+    conns, end, seen, total, beat = {}, time.time() + hours * 3600, 0, 0, time.time()
     with open(pcap_path, "wb") as pf:
         pf.write(gh)
         while time.time() < end:
@@ -150,6 +158,10 @@ def watch(hours, iface, port):
                 break
             ts, us, incl, orig = struct.unpack(endian + "IIII", h)
             pkt = r.read(incl)
+            total += 1
+            if time.time() - beat > 3600:
+                log(f"still watching: {total} packets seen on the internet interface, {seen} of them CWMP")
+                beat = time.time()
             t = find_tcp(pkt, port)
             if not t:
                 continue
@@ -187,10 +199,15 @@ def main():
     if u.scheme == "https":
         sys.exit("The management server uses https, so its messages can't be read from a capture.")
     port = a.port or u.port or 80
+    import signal
+    signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
     try:
         watch(a.hours, a.iface, port)
     except KeyboardInterrupt:
-        log("Stopped by user")
+        log("Stopped")
+    except Exception as e:
+        log(f"Stopped by error: {e!r}")
+        raise
 
 
 if __name__ == "__main__":
